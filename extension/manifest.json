@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Jewel Coupon Clipper",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Clip available Jewel-Osco coupons using browser-level clicks in your signed-in tab.",
   "permissions": ["activeTab", "scripting", "debugger"],
   "background": { "service_worker": "background.js" },
