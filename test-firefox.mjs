@@ -15,14 +15,13 @@ manifest.content_scripts = [{ matches: ["http://127.0.0.1/*"], js: ["test-start.
 writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
 writeFileSync(join(extension, "test-start.js"), 'browser.runtime.sendMessage({type:"test-start"});');
 let background = readFileSync(join(extension, "background.js"), "utf8");
-background = background.replace(/^const allowed = .*$/m, 'const allowed = url => (url || "").startsWith("http://127.0.0.1:");');
+// Substitute just the origin so both production path checks run against the fixture.
+background = background.replace(String.raw`^https:\/\/(www\.)?jewelosco\.com`, String.raw`^http:\/\/127\.0\.0\.1:\d+`);
 background += '\nbrowser.runtime.onMessage.addListener((message, sender) => { if (message.type === "test-start") return start(sender.tab); });';
 writeFileSync(join(extension, "background.js"), background);
 const originalSource = readFileSync(join(extension, "clip-coupons.js"), "utf8");
 assert.equal(originalSource, readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8"));
-writeFileSync(join(extension, "clip-coupons.js"), originalSource
-  .replace("location.hostname", '"www.jewelosco.com"')
-  .replace("location.pathname", '"/loyalty/coupons-deals"'));
+writeFileSync(join(extension, "clip-coupons.js"), originalSource.replace("location.hostname", '"www.jewelosco.com"'));
 const profile = join(directory, "profile");
 mkdirSync(profile);
 writeFileSync(join(profile, "user.js"), 'user_pref("browser.shell.checkDefaultBrowser",false);\nuser_pref("browser.startup.homepage_override.mstone","ignore");');
@@ -62,7 +61,7 @@ const server = createServer((request, response) => {
   response.end(fixture);
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}/`;
+const url = `http://127.0.0.1:${server.address().port}/loyalty/coupons-deals`;
 let socket;
 const firefox = spawn(process.env.FIREFOX || "firefox", [
   "--headless", "--no-remote", "--profile", profile, "--remote-debugging-port", "0", "about:blank",
@@ -117,7 +116,7 @@ try {
     throw Error("Timed out: " + await evaluate("document.body.innerText"));
   };
   await send("webExtension.install", { extensionData: { type: "path", path: extension } });
-  await send("browsingContext.navigate", { context, url, wait: "complete" });
+  await send("browsingContext.navigate", { context, url: url + ".html", wait: "complete" });
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Finished the available')"));
   assert.deepEqual(await evaluate("accepted"), [1, 2, 3]);
   assert.equal(await evaluate("ignored"), 1);
@@ -127,7 +126,7 @@ try {
   assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Unconfirmed: 0/);
   console.log("PASS: Firefox extension clips three coupons and loads more; event arguments and unrelated clicks stay untrusted; window.event is restored.");
 
-  await send("browsingContext.navigate", { context, url: url + "?stop", wait: "complete" });
+  await send("browsingContext.navigate", { context, url: url + ".html?stop", wait: "complete" });
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.querySelector('button')?.textContent === 'Stop'"));
   await evaluate("document.getElementById('jewel-coupon-clipper').querySelector('button').click()");
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.querySelector('button')?.textContent === 'Close'"));

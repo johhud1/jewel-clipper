@@ -1,5 +1,5 @@
 const running = new Set();
-const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals\/?(?:[?#]|$)/i.test(url || "");
+const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals(?:\.html)?\/?(?:[?#]|$)/i.test(url || "");
 
 // Serialized by scripting.executeScript into the page's MAIN world.
 // Jewel reads global window.event rather than its handler's event argument.
@@ -70,6 +70,7 @@ async function start(tab) {
       return;
     }
     running.add(tab.id);
+    await browser.action.setTitle({ tabId: tab.id, title: null });
     await browser.action.setBadgeText({ tabId: tab.id, text: "ON" });
     await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["driver.js", "clip-coupons.js"] });
   } catch (error) {

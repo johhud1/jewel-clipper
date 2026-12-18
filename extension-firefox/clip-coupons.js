@@ -9,7 +9,7 @@
   const driver = globalThis.__jewelCouponDriver;
 
   if (!/^(www\.)?jewelosco\.com$/i.test(location.hostname) ||
-      !/^\/loyalty\/coupons-deals\/?$/.test(location.pathname)) {
+      !/^\/loyalty\/coupons-deals(?:\.html)?\/?$/.test(location.pathname)) {
     alert("Open https://www.jewelosco.com/loyalty/coupons-deals and sign in first.");
     return;
   }

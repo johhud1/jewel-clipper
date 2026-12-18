@@ -11,6 +11,9 @@ cpSync(new URL("./extension", import.meta.url), extension, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
 // Invoke the action handler via CDP instead of a toolbar gesture in this test.
 manifest.host_permissions = ["https://www.jewelosco.com/*"];
+// Chromium's built-in extensions can also start a worker named background.js.
+manifest.background.service_worker = "jewel-test-worker.js";
+cpSync(join(extension, "background.js"), join(extension, manifest.background.service_worker));
 writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
 assert.equal(readFileSync(join(extension, "clip-coupons.js"), "utf8"), readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8"));
 
@@ -96,7 +99,8 @@ try {
     }
     throw Error("Condition did not become true");
   };
-  const worker = await poll(async () => (await send("Target.getTargets")).targetInfos.find(target => target.type === "service_worker"));
+  const worker = await poll(async () => (await send("Target.getTargets")).targetInfos.find(target =>
+    target.type === "service_worker" && target.url.endsWith("/" + manifest.background.service_worker)));
   const page = (await send("Target.getTargets")).targetInfos.find(target => target.type === "page");
   const pageSession = (await send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
   const workerSession = (await send("Target.attachToTarget", { targetId: worker.targetId, flatten: true })).sessionId;
@@ -116,7 +120,7 @@ try {
     }
   });
   await send("Fetch.enable", { patterns: [{ urlPattern: "https://www.jewelosco.com/*" }] }, pageSession);
-  await send("Page.navigate", { url: "https://www.jewelosco.com/loyalty/coupons-deals" }, pageSession);
+  await send("Page.navigate", { url: "https://www.jewelosco.com/loyalty/coupons-deals.html" }, pageSession);
   await poll(() => evaluate("window.ignored === 1"));
   assert.deepEqual(await evaluate("accepted"), [], "scripted click must be rejected");
   const start = "chrome.tabs.query({active:true, currentWindow:true}).then(tabs => start(tabs[0]))";

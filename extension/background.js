@@ -1,6 +1,6 @@
 const running = new Set();
 const starting = new Map();
-const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals\/?(?:[?#]|$)/i.test(url || "");
+const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals(?:\.html)?\/?(?:[?#]|$)/i.test(url || "");
 
 async function showStatus(tabId, message, error = false) {
   const heading = `Jewel coupon clipper ${chrome.runtime.getManifest().version}`;
