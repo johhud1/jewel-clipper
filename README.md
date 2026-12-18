@@ -18,3 +18,13 @@ Clone this repository or download and extract the ZIP file. Then follow the step
 2. Click **Load Temporary Add-on** and select `extension-firefox/manifest.json`.
 
 Firefox removes temporary add-ons when it closes. Repeat these steps after restarting Firefox.
+
+## Roadmap
+
+### Support more grocery stores and coupon sites
+
+Jewel-Osco is currently the only supported site.
+
+- [ ] Separate Jewel-Osco’s page URLs and coupon controls from the shared clipping logic.
+- [ ] Add support for other grocery stores and standalone coupon sites, one site at a time.
+- [ ] Test each new site in Chrome, Edge, and Firefox to verify that the extensions clip available offers, skip saved coupons, and load more deals.
