@@ -5,8 +5,6 @@ import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 const source = readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8");
-const bookmarklet = readFileSync(new URL("./bookmarklet.txt", import.meta.url), "utf8").trim();
-assert.equal(decodeURIComponent(bookmarklet.slice("javascript:".length)), source);
 const testSource = source
   .replace("location.hostname", '"www.jewelosco.com"')
   .replace("location.pathname", '"/loyalty/coupons-deals"')
@@ -15,6 +13,12 @@ const testSource = source
   .replace("IDLE_DELAY = 1500", "IDLE_DELAY = 10");
 
 async function browserTests(source, testSource) {
+  // The browser-specific suites exercise the real extension drivers.
+  const targets = [];
+  window.__jewelCouponDriver = {
+    async click(button) { targets.push(button); button.click(); },
+    async finish() {},
+  };
   const results = [];
   const check = (condition, message) => { if (!condition) throw Error(message); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -24,7 +28,10 @@ async function browserTests(source, testSource) {
     check(!window.__jewelCouponClipper, "run did not finish");
     return document.getElementById("jewel-coupon-clipper").textContent;
   };
-  const reset = () => { document.body.innerHTML = '<main class="coupon-grid-container"></main>'; };
+  const reset = () => {
+    targets.length = 0;
+    document.body.innerHTML = '<main class="coupon-grid-container"></main>';
+  };
   const coupon = (id, text = "Clip Coupon", onClick) => {
     const card = document.createElement("div");
     card.className = "coupon-grid-offer";
@@ -91,14 +98,13 @@ async function browserTests(source, testSource) {
       run();
       check((await finish()).includes("Clicked: 2"), "limited search to the first grid");
     });
-    await test("reports the trusted-click requirement for the user's exact button markup", async () => {
+    await test("passes Jewel's coupon button to the extension driver", async () => {
       document.querySelector("main").innerHTML = `<loyalty-card-al-v1 class="col-12 col-sm-12 col-md-6 col-lg-4 coupon-grid-offer px-2"><div role="region" class="coupon-card card mr-auto ml-auto ml-md-0 mw-100"><loyalty-card-action-buttons _ngcontent-ng-c2218447695="" _nghost-ng-c1636218776=""><button _ngcontent-ng-c1636218776="" type="button" class="btn btn-md btn-primary w-100 p-0 couponBtn-size" id="couponAddBtn53774946" aria-describedby="coupon-price-53774946 coupon-title-53774946 coupon-description-53774946" aria-label="$10.00 off Clip Coupon"> Clip Coupon </button><!----><!----><!----><!----><!----><!----><!----><!----></loyalty-card-action-buttons></div></loyalty-card-al-v1>`;
       const button = document.getElementById("couponAddBtn53774946");
-      let clicks = 0;
-      button.onclick = () => { if (event && event.isTrusted) { clicks++; button.textContent = "Clipped"; } };
+      button.onclick = () => { button.textContent = "Clipped"; };
       run();
-      const message = await finish();
-      check(message.includes("ignores scripted clicks") && message.includes("Clicked: 0") && clicks === 0, "did not explain trusted-click requirement");
+      await finish();
+      check(targets.length === 1 && targets[0] === button, "wrong coupon target");
     });
     await test("recognizes decorated labels and coupon links", async () => {
       coupon("decorated").innerHTML = '<svg><title>Scissors icon</title></svg> + Clip Coupon <span class="sr-only">Save $2 on coffee</span>';

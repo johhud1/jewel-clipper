@@ -98,7 +98,7 @@
     output.style.cssText = "display:block;width:100%;height:180px;margin-top:10px;font:12px monospace";
     output.value = JSON.stringify({
       version: 6,
-      clickMode: driver ? (driver.mode || "browser") : "script",
+      clickMode: driver.mode || "browser",
       clicks: clickHistory,
       controls: all.length,
       grids: document.querySelectorAll(".coupon-grid-container").length,
@@ -134,22 +134,16 @@
     try {
       while (!state.stop) {
         if (modal()) {
-          report("Paused. Resolve the open dialog, then run the bookmark again.");
+          report("Paused. Resolve the open dialog, then click the extension icon again.");
           return;
         }
         const button = candidates().find(element => !attempted.has(key(element)));
         if (button) {
-          // This component's handler explicitly requires event.isTrusted.
-          if (!driver && button.closest("loyalty-card-action-buttons")) {
-            report("Jewel ignores scripted clicks on these coupons. Use a browser extension included with this project.");
-            return;
-          }
           idle = 0;
           const couponKey = key(button);
           attempted.add(couponKey);
           const started = Date.now();
-          if (driver) await driver.click(button);
-          else button.click();
+          await driver.click(button);
           clicked++;
           const attempt = { couponKey: typeof couponKey === "string" ? couponKey : null, status: "waiting" };
           clickHistory.push(attempt);
@@ -184,8 +178,7 @@
           const oldButtons = new Set(controls().filter(isClip).map(key));
           const oldCount = document.querySelectorAll(".coupon-grid-offer").length;
           report("Loading more coupons…");
-          if (driver) await driver.click(more);
-          else more.click();
+          await driver.click(more);
           const loaded = await waitFor(() =>
             document.querySelectorAll(".coupon-grid-offer").length > oldCount ||
             controls().some(element => isClip(element) && !oldButtons.has(key(element))));
@@ -208,7 +201,7 @@
         window.scrollTo(0, document.documentElement.scrollHeight);
         await sleep(IDLE_DELAY);
       }
-      report("Stopped. Run the bookmark again to continue.");
+      report("Stopped. Click the extension icon again to continue.");
     } catch (error) {
       console.error("Jewel coupon clipper:", error);
       report(`Stopped: ${error.message || "check the page and rerun"}`);
@@ -216,7 +209,7 @@
       delete window[SLOT];
       stop.textContent = "Close";
       stop.onclick = () => panel.remove();
-      if (driver) await driver.finish().catch(console.error);
+      await driver.finish().catch(console.error);
     }
   })();
 })();
