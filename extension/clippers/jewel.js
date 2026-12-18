@@ -27,7 +27,7 @@ function createCouponClipper({ label, normalize, visible, enabled }) {
       const oldButtons = new Set(actions.filter(isClip).map(key));
       const oldCount = document.querySelectorAll(".coupon-grid-offer").length;
       report("Loading more coupons…");
-      await click(more, () => isMore(more));
+      if (!await click(more, () => isMore(more))) return { loaded: false };
       const loaded = await waitFor(() =>
         document.querySelectorAll(".coupon-grid-offer").length > oldCount ||
         controls().some(element => isClip(element) && !oldButtons.has(key(element))));

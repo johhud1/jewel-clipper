@@ -146,10 +146,17 @@ try {
   const marianos = new URL("/savings/cl/coupons/", url).href;
   await send("browsingContext.navigate", { context, url: marianos, wait: "complete" });
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Finished the available')"));
-  assert.deepEqual(await evaluate("accepted"), [10, 12]);
+  assert.deepEqual(await evaluate("accepted"), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22]);
   assert.deepEqual(await evaluate("unexpected"), []);
   assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Unconfirmed: 0/);
-  console.log("PASS: Firefox clips Mariano’s coupons across scroll-loaded batches.");
+  await evaluate("document.querySelector('#jewel-coupon-clipper button:last-of-type').click()");
+  const report = await evaluate("JSON.parse(document.querySelector('#jewel-coupon-clipper textarea').value)");
+  assert.equal(report.lastDialog.id, "saving", "only the real dialog should interrupt clipping");
+  assert.equal(report.lastDialog.cleared, true);
+  assert.equal(report.lastTargetChange.couponKey, "CouponActionButton-21");
+  assert.equal(report.lastTargetChange.connected, false);
+  assert.match(report.progress, /Clicked: 12\. Unconfirmed: 0/);
+  console.log("PASS: Firefox waits for a dialog and handles a re-render after ten clicks.");
 
   await send("browsingContext.navigate", { context, url: marianos + "?guest", wait: "complete" });
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Sign in to Mariano')"));

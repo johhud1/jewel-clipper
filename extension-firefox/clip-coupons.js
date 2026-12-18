@@ -4,6 +4,7 @@
   const SLOT = "__jewelCouponClipper";
   const PANEL = "jewel-coupon-clipper";
   const WAIT_LIMIT = 12000;
+  const DIALOG_WAIT = 5000;
   const POLL_DELAY = 50;
   const IDLE_DELAY = 1500;
   const driver = globalThis.__jewelCouponDriver;
@@ -32,7 +33,7 @@
   }
 
   document.getElementById(PANEL)?.remove();
-  const state = { stop: false };
+  const state = { stop: false, pause: null };
   window[SLOT] = state;
   const panel = document.createElement("div");
   panel.id = PANEL;
@@ -51,14 +52,50 @@
   let unconfirmed = 0;
   const attempted = new Set();
   const clickHistory = [];
+  let lastTargetChange = null;
+  let consecutiveChanges = 0;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const { selector, key, isClip } = clipper;
   const controls = (query = selector) => [...document.querySelectorAll(query)]
     .filter(element => !panel.contains(element));
   const available = element => visible(element) && enabled(element) && isClip(element);
-  const modal = () => [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show')].some(visible);
   const report = message => {
     status.textContent = `${clipper.name} coupon clipper: ${message} Clicked: ${clicked}. Unconfirmed: ${unconfirmed}.`;
+  };
+  const dialogSelector = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal.show';
+  const blockingDialog = () => [...document.querySelectorAll(dialogSelector)].find(element => {
+    if (!visible(element)) return false;
+    // A native modal blocks the page even during its opening animation.
+    if (element.matches(":modal")) return true;
+    if (clipper.isInlineFeedback?.(element)) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight &&
+      rect.right > 0 && rect.left < innerWidth && element.checkVisibility?.({ checkOpacity: true }) !== false;
+  });
+  let lastDialog = null;
+  // Never click through a prompt. Allow temporary overlays to disappear on their own.
+  const ready = async () => {
+    if (state.stop || state.pause) return false;
+    let dialog = blockingDialog();
+    if (dialog && onCouponPage()) {
+      const started = Date.now();
+      report("Waiting for a dialog to close…");
+      do {
+        lastDialog = {
+          tag: dialog.tagName, id: dialog.id, classes: String(dialog.className).slice(0, 160),
+          role: dialog.getAttribute("role"), testId: dialog.dataset.testid,
+          ariaModal: dialog.getAttribute("aria-modal"), couponKey: clickHistory.at(-1)?.couponKey,
+        };
+        await sleep(POLL_DELAY);
+        dialog = blockingDialog();
+      } while (dialog && !state.stop && onCouponPage() && Date.now() - started < DIALOG_WAIT);
+      lastDialog.elapsedMs = Date.now() - started;
+      lastDialog.cleared = !dialog;
+      if (dialog) state.pause = "Paused. Resolve the open dialog, then click the extension icon again.";
+      else report("Clipping…");
+    }
+    if (!onCouponPage()) state.pause = "Stopped because you left the coupons page.";
+    return !state.stop && !state.pause;
   };
   const diagnostics = document.createElement("button");
   diagnostics.type = "button";
@@ -68,6 +105,7 @@
     panel.querySelector("textarea")?.remove();
     const all = controls(`${selector}, button, [role="button"], input[type="button"], a`);
     const actions = controls();
+    const remaining = actions.filter(available);
     const related = all.filter(element => /clip|coupon/i.test(
       [element.id, element.className, label(element), element.getAttribute("aria-label")].join(" ")));
     const visibilityDetails = element => {
@@ -91,16 +129,19 @@
     output.setAttribute("aria-label", "Coupon button diagnostics; copy this text to share");
     output.style.cssText = "display:block;width:100%;height:180px;margin-top:10px;font:12px monospace";
     output.value = JSON.stringify({
-      version: 7,
+      version: 9,
       site: clipper.id,
+      progress: status.textContent,
       clickMode: driver.mode || "browser",
       clicks: clickHistory,
+      lastDialog,
+      lastTargetChange,
       controls: all.length,
       ...clipper.diagnostics?.(),
       matchingLabels: actions.filter(isClip).length,
-      available: actions.filter(available).length,
+      available: remaining.length,
       frames: document.querySelectorAll("iframe").length,
-      buttons: (related.length ? related : all.filter(visible)).slice(0, 40).map(element => ({
+      buttons: [...new Set([...remaining, ...(related.length ? related : all.filter(visible))])].slice(0, 40).map(element => ({
         tag: element.tagName, id: element.id, classes: String(element.className).slice(0, 160),
         text: normalize(element.innerText || element.textContent).slice(0, 160),
         label: label(element).slice(0, 160), ariaLabel: element.getAttribute("aria-label"),
@@ -116,15 +157,48 @@
   panel.append(diagnostics);
   const waitFor = async predicate => {
     const deadline = Date.now() + WAIT_LIMIT;
-    while (!state.stop && !modal() && Date.now() < deadline) {
+    while (Date.now() < deadline && await ready()) {
       if (predicate()) return true;
       await sleep(POLL_DELAY);
     }
     return false;
   };
 
-  const click = (button, stillAvailable) =>
-    driver.click(button, () => onCouponPage() && stillAvailable());
+  // A scroll can replace the selected node. Only retry before dispatch, when
+  // we know no click was sent. The next pass selects from the current DOM.
+  const click = async (button, stillAvailable) => {
+    const originalKey = key(button);
+    button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    // Let scroll/layout settle for one frame; the timer also handles a hidden tab.
+    await new Promise(resolve => {
+      const timer = setTimeout(done, 100);
+      const frame = requestAnimationFrame(done);
+      function done() {
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        resolve();
+      }
+    });
+    if (!await ready()) return false;
+    if (!button.isConnected || !stillAvailable()) {
+      consecutiveChanges++;
+      lastTargetChange = {
+        couponKey: typeof originalKey === "string" ? originalKey : null,
+        connected: button.isConnected, visible: visible(button), enabled: enabled(button),
+        sameKey: key(button) === originalKey, consecutiveChanges,
+      };
+      if (consecutiveChanges >= 8) {
+        state.pause = "Paused. The page keeps changing. Wait for it to settle, then run again.";
+      } else {
+        report("Coupon changed. Checking the page again…");
+        await sleep(POLL_DELAY * consecutiveChanges);
+      }
+      return false;
+    }
+    await driver.click(button);
+    consecutiveChanges = 0;
+    return true;
+  };
 
   // A site can click a pagination control or scroll to trigger lazy loading.
   const scroll = async target => {
@@ -141,24 +215,17 @@
     let failures = 0;
     report("Starting…");
     try {
-      while (!state.stop) {
-        if (!onCouponPage()) {
-          report("Stopped because you left the coupons page.");
-          return;
-        }
-        if (modal()) {
-          report("Paused. Resolve the open dialog, then click the extension icon again.");
-          return;
-        }
+      while (await ready()) {
         const actions = controls();
         const button = actions.find(element => !attempted.has(key(element)) && available(element));
         if (button) {
           idle = 0;
           const couponKey = key(button);
-          attempted.add(couponKey);
           const started = Date.now();
-          await click(button, () =>
+          const sent = await click(button, () =>
             button.matches(selector) && key(button) === couponKey && available(button));
+          if (!sent) continue;
+          attempted.add(couponKey);
           clicked++;
           const attempt = { couponKey: typeof couponKey === "string" ? couponKey : null, status: "waiting" };
           clickHistory.push(attempt);
@@ -177,8 +244,7 @@
           } else {
             failures = 0;
           }
-          if (state.stop) break;
-          if (modal()) continue;
+          if (state.stop || state.pause) break;
           if (failures >= 3) {
             report("Paused after three unconfirmed clicks. Check sign-in or site errors, then rerun.");
             return;
@@ -192,15 +258,14 @@
           return;
         }
         const { loaded, message } = await clipper.loadMore(actions, pagination);
-        if (state.stop) break;
-        if (modal()) continue;
+        if (state.stop || state.pause) break;
         if (message) {
           report(message);
           return;
         }
         idle = loaded ? 0 : idle + 1;
       }
-      report("Stopped. Click the extension icon again to continue.");
+      report(state.stop ? "Stopped. Click the extension icon again to continue." : state.pause);
     } catch (error) {
       console.error("Coupon clipper:", error);
       report(`Stopped: ${error.message || "check the page and rerun"}`);

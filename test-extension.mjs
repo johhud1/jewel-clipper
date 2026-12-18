@@ -162,12 +162,19 @@ try {
   await poll(() => evaluate("document.querySelector('[data-testid=CouponActionButton-10]') !== null"));
   await evaluate(start, workerSession);
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Finished the available')"));
-  assert.deepEqual(await evaluate("accepted"), [10, 12]);
+  assert.deepEqual(await evaluate("accepted"), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22]);
   assert.deepEqual(await evaluate("unexpected"), []);
   assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Unconfirmed: 0/);
+  await evaluate("document.querySelector('#jewel-coupon-clipper button:last-of-type').click()");
+  const report = await evaluate("JSON.parse(document.querySelector('#jewel-coupon-clipper textarea').value)");
+  assert.equal(report.lastDialog.id, "saving", "only the real dialog should interrupt clipping");
+  assert.equal(report.lastDialog.cleared, true);
+  assert.equal(report.lastTargetChange.couponKey, "CouponActionButton-21");
+  assert.equal(report.lastTargetChange.connected, false);
+  assert.match(report.progress, /Clicked: 12\. Unconfirmed: 0/);
   await poll(() => evaluate(detached, workerSession));
   assert.equal(interceptionErrors.length, 0);
-  console.log("PASS: Chromium clips Mariano’s coupons across scroll-loaded batches and detaches.");
+  console.log("PASS: Chromium waits for a dialog, handles a re-render after ten clicks, and detaches.");
 } finally {
   clearTimeout(timeout);
   socket?.close();

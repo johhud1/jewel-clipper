@@ -4,6 +4,11 @@ function createCouponClipper({ label, normalize, visible }) {
     name: "Mariano’s",
     selector: 'button[data-testid^="CouponActionButton-"], button.CouponActionButton',
 
+    // A clipped coupon's inline confirmation is announced as a dialog.
+    isInlineFeedback(element) {
+      return element.matches('div[role="dialog"][data-testid="ButtonFeedbackSuccessMessage"]:not([aria-modal="true"])');
+    },
+
     key(element) {
       return element.dataset.testid || element.closest('[data-testid^="CouponCard-"]')?.dataset.testid || element.id || element;
     },

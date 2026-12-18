@@ -18,31 +18,64 @@ for (const control of main.children) control.onclick = () => unexpected.push(con
 function addCoupon(id) {
   const card = document.createElement("div");
   card.dataset.testid = "CouponCard-" + id;
-  const button = document.createElement("button");
+  let button = document.createElement("button");
   button.className = "CouponActionButton CouponCard-button";
   button.dataset.testid = "CouponActionButton-" + id;
   button.textContent = location.search === "?guest" ? "Sign In To Clip" : "Clip";
   button.setAttribute("aria-label", button.textContent + " for coupon: Save $1");
   button.onclick = () => {
+    if (document.getElementById("saving")) unexpected.push("clicked during dialog");
     accepted.push(id);
     button.disabled = true;
+    // A brief dialog interrupts confirmation of the seventh offer.
+    if (id === 16) {
+      const dialog = document.createElement("div");
+      dialog.id = "saving";
+      dialog.setAttribute("role", "dialog");
+      dialog.textContent = "Saving…";
+      card.prepend(dialog);
+      setTimeout(() => dialog.remove(), 350);
+    }
     setTimeout(() => {
       const replacement = button.cloneNode(true);
       replacement.disabled = false;
       replacement.textContent = "Clipped";
       replacement.onclick = () => unexpected.push("removed coupon");
       button.replaceWith(replacement);
+      // Leave the success notice visible after the fifth click.
+      if (id === 14) {
+        const feedback = document.createElement("div");
+        feedback.className = "citrus-InlineMessage positive ButtonFeedback-animation mt-8 mb-8 max-w-full w-full";
+        feedback.setAttribute("role", "dialog");
+        feedback.dataset.testid = "ButtonFeedbackSuccessMessage";
+        feedback.textContent = "Coupon clipped";
+        card.append(feedback);
+      }
     }, 60);
   };
   card.append(button);
   main.append(card);
+  if (id === 21) {
+    // Scrolling to the eleventh offer triggers a re-render before dispatch.
+    card.style.marginTop = "150vh";
+    window.addEventListener("scroll", function replaceOnScroll() {
+      if (button.getBoundingClientRect().top >= innerHeight) return;
+      window.removeEventListener("scroll", replaceOnScroll);
+      const replacement = button.cloneNode(true);
+      replacement.onclick = button.onclick;
+      button.onclick = () => unexpected.push("clicked detached button");
+      button.replaceWith(replacement);
+      button = replacement;
+    });
+  }
 }
 addCoupon(10);
 if (!location.search) {
+  for (let id = 11; id <= 19; id++) addCoupon(id);
   // The next batch only appears when the end of the list enters the viewport.
   const end = document.createElement("button");
   end.style.marginTop = "150vh";
-  end.dataset.testid = "CouponActionButton-11";
+  end.dataset.testid = "CouponActionButton-20";
   end.textContent = "Clipped";
   main.append(end);
   const observer = new IntersectionObserver(entries => {
@@ -50,7 +83,8 @@ if (!location.search) {
     observer.disconnect();
     // A previously attempted offer can reappear in a later batch.
     addCoupon(10);
-    addCoupon(12);
+    addCoupon(21);
+    addCoupon(22);
   });
   observer.observe(end);
 }

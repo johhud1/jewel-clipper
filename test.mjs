@@ -30,6 +30,7 @@ const source = couponScripts("jewel")
 const testSource = source
   .replaceAll("location.href", '"https://www.jewelosco.com/loyalty/coupons-deals"')
   .replace("WAIT_LIMIT = 12000", "WAIT_LIMIT = 100")
+  .replace("DIALOG_WAIT = 5000", "DIALOG_WAIT = 80")
   .replace("POLL_DELAY = 50", "POLL_DELAY = 5")
   .replace("IDLE_DELAY = 1500", "IDLE_DELAY = 10");
 
@@ -202,10 +203,24 @@ async function browserTests(source, testSource) {
       const message = await finish();
       check(message.includes("three unconfirmed") && message.includes("Clicked: 3") && message.includes("Unconfirmed: 3"), message);
     });
-    await test("pauses for a dialog raised by a coupon", async () => {
+    await test("ignores invisible dialog containers", async () => {
+      for (const style of ["opacity:0", "position:fixed;left:-200vw", "width:0;height:0;overflow:hidden"]) {
+        const modal = document.createElement("div");
+        modal.setAttribute("role", "dialog");
+        modal.style.cssText = style;
+        modal.textContent = "Hidden";
+        document.body.append(modal);
+      }
+      coupon("available");
+      run();
+      const message = await finish();
+      check(message.includes("Clicked: 1") && !message.includes("Paused"), message);
+    });
+    await test("pauses for a persistent dialog and records its identity", async () => {
       coupon("dialog", "Clip Coupon", () => {
         const modal = document.createElement("div");
         modal.setAttribute("role", "dialog");
+        modal.dataset.testid = "login-modal";
         modal.textContent = "Sign in";
         document.body.append(modal);
       });
@@ -213,13 +228,47 @@ async function browserTests(source, testSource) {
       run();
       const message = await finish();
       check(message.includes("Resolve the open dialog") && message.includes("Clicked: 1"), message);
+      const panel = document.getElementById("jewel-coupon-clipper");
+      [...panel.querySelectorAll("button")].find(button => button.textContent === "Show diagnostics").click();
+      const { lastDialog } = JSON.parse(panel.querySelector("textarea").value);
+      check(lastDialog.testId === "login-modal" && lastDialog.couponKey === "dialog" && !lastDialog.cleared,
+        "missing blocking dialog diagnostics");
     });
-    await test("second invocation stops the active run", async () => {
+    await test("rechecks a replacement button before dispatch", async () => {
+      const stale = coupon("same-offer");
+      let replacement;
+      stale.scrollIntoView = () => {
+        stale.remove();
+        replacement = coupon("same-offer");
+      };
+      run();
+      const message = await finish();
+      check(targets.length === 1 && targets[0] === replacement && message.includes("Clicked: 1"), message);
+    });
+    await test("never clicks a button that changes to Unclip during scroll", async () => {
+      const stale = coupon("changed");
+      stale.scrollIntoView = () => { stale.textContent = "Unclip"; };
+      const next = coupon("next");
+      run();
+      const message = await finish();
+      check(targets.length === 1 && targets[0] === next, message);
+    });
+    await test("bounds retries when the page keeps changing", async () => {
+      const add = () => {
+        const button = coupon("unstable");
+        button.scrollIntoView = () => { button.remove(); add(); };
+      };
+      add();
+      run();
+      const message = await finish();
+      check(!targets.length && message.includes("page keeps changing"), message);
+    });
+    await test("second invocation stops the active run before dispatch", async () => {
       coupon("first");
       coupon("second");
       run(); run();
       const message = await finish();
-      check(message.includes("Stopped.") && message.includes("Clicked: 1"), message);
+      check(message.includes("Stopped.") && message.includes("Clicked: 0"), message);
     });
     await test("load timeout ends without repeatedly clicking", async () => {
       const more = coupon("load", "Load more", () => {});
