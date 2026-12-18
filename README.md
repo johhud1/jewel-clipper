@@ -32,6 +32,6 @@ Firefox removes temporary add-ons when it closes. Repeat these steps after resta
 ### Support more grocery stores and coupon sites
 
 - [x] Share coupon page URL checks across both extensions.
-- [x] Add Mariano’s digital coupons.
+- [x] Add Mariano’s digital coupons. ( Note Mariano's restricts to 250 clipped coupons at a time )
 - [ ] Add support for other grocery stores and standalone coupon sites, one site at a time.
 - [ ] Test each new site in Chrome, Edge, and Firefox to verify that the extensions clip available offers, skip saved coupons, and load more deals.
