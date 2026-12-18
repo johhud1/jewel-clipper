@@ -1,5 +1,4 @@
 const running = new Set();
-const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals(?:\.html)?\/?(?:[?#]|$)/i.test(url || "");
 
 // Serialized by scripting.executeScript into the page's MAIN world.
 // Jewel reads global window.event rather than its handler's event argument.
@@ -57,9 +56,10 @@ function clickInPage(token) {
 }
 
 async function start(tab) {
-  if (!allowed(tab.url)) {
-    await browser.action.setBadgeText({ tabId: tab.id, text: "Jewel" });
-    await browser.action.setTitle({ tabId: tab.id, title: "Open Jewel's coupons page and click here again." });
+  const site = couponSite(tab.url);
+  if (!site) {
+    await browser.action.setBadgeText({ tabId: tab.id, text: "!" });
+    await browser.action.setTitle({ tabId: tab.id, title: "Open the Jewel-Osco or Mariano’s digital coupons page and click here again." });
     return;
   }
   try {
@@ -72,13 +72,13 @@ async function start(tab) {
     running.add(tab.id);
     await browser.action.setTitle({ tabId: tab.id, title: null });
     await browser.action.setBadgeText({ tabId: tab.id, text: "ON" });
-    await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["driver.js", "clip-coupons.js"] });
+    await browser.scripting.executeScript({ target: { tabId: tab.id }, files: couponScripts(site) });
   } catch (error) {
     running.delete(tab.id);
     await browser.action.setBadgeText({ tabId: tab.id, text: "!" });
     await browser.action.setTitle({ tabId: tab.id, title: error.message });
     await browser.scripting.executeScript({ target: { tabId: tab.id }, func: message => {
-      alert("Jewel coupon clipper: " + message);
+      alert("Coupon clipper: " + message);
     }, args: [error.message] }).catch(() => {});
   }
 }
@@ -87,14 +87,14 @@ browser.action.onClicked.addListener(start);
 browser.runtime.onMessage.addListener((message, sender) => {
   if (!["jewel-click", "jewel-finished"].includes(message.type)) return;
   const tabId = sender.tab?.id;
-  if (sender.id !== browser.runtime.id || sender.frameId !== 0 || !running.has(tabId) || !allowed(sender.url)) return;
+  if (sender.id !== browser.runtime.id || sender.frameId !== 0 || !running.has(tabId) || !couponSite(sender.url)) return;
   return (async () => {
     if (message.type === "jewel-finished") {
       running.delete(tabId);
       await browser.action.setBadgeText({ tabId, text: "" });
     } else {
       const tab = await browser.tabs.get(tabId);
-      if (!allowed(tab.url) || !tab.active) throw new Error("Keep the Jewel coupons tab active, then run again.");
+      if (couponSite(tab.url) !== "jewel" || !tab.active) throw new Error("Keep the coupons tab active, then run again.");
       const [result] = await browser.scripting.executeScript({
         target: { tabId }, world: "MAIN", func: clickInPage, args: [message.token],
       });

@@ -9,23 +9,27 @@ import { createServer } from "node:http";
 const directory = mkdtempSync(join(tmpdir(), "jewel-firefox-test-"));
 const extension = join(directory, "extension");
 cpSync(new URL("./extension-firefox", import.meta.url), extension, { recursive: true });
+for (const file of ["sites.js", "clippers/jewel.js", "clippers/marianos.js", "clip-coupons.js"]) {
+  assert.equal(readFileSync(join(extension, file), "utf8"), readFileSync(new URL(file, import.meta.url), "utf8"));
+}
 const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
 manifest.host_permissions = ["http://127.0.0.1/*"];
 manifest.content_scripts = [{ matches: ["http://127.0.0.1/*"], js: ["test-start.js"] }];
 writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
 writeFileSync(join(extension, "test-start.js"), 'browser.runtime.sendMessage({type:"test-start"});');
 let background = readFileSync(join(extension, "background.js"), "utf8");
-// Substitute just the origin so both production path checks run against the fixture.
-background = background.replace(String.raw`^https:\/\/(www\.)?jewelosco\.com`, String.raw`^http:\/\/127\.0\.0\.1:\d+`);
 background += '\nbrowser.runtime.onMessage.addListener((message, sender) => { if (message.type === "test-start") return start(sender.tab); });';
 writeFileSync(join(extension, "background.js"), background);
-const originalSource = readFileSync(join(extension, "clip-coupons.js"), "utf8");
-assert.equal(originalSource, readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8"));
-writeFileSync(join(extension, "clip-coupons.js"), originalSource.replace("location.hostname", '"www.jewelosco.com"'));
+const sites = readFileSync(join(extension, "sites.js"), "utf8");
+// Replace only the origins. Use both real paths in the local Firefox fixture.
+writeFileSync(join(extension, "sites.js"), sites
+  .replace(String.raw`^https:\/\/(www\.)?jewelosco\.com`, String.raw`^http:\/\/127\.0\.0\.1:\d+`)
+  .replace(String.raw`^https:\/\/(www\.)?marianos\.com`, String.raw`^http:\/\/127\.0\.0\.1:\d+`));
 const profile = join(directory, "profile");
 mkdirSync(profile);
 writeFileSync(join(profile, "user.js"), 'user_pref("browser.shell.checkDefaultBrowser",false);\nuser_pref("browser.startup.homepage_override.mstone","ignore");');
 
+const marianosFixture = readFileSync(new URL("./marianos-fixture.html", import.meta.url), "utf8");
 const fixture = `<!doctype html><html><body><main class="coupon-grid-container"></main><script>
 window.accepted = []; window.ignored = 0; window.argumentTrust = []; window.unrelatedTrust = [];
 window.originalEvent = Object.getOwnPropertyDescriptor(window, 'event');
@@ -58,7 +62,7 @@ if (location.search === '?unsupported') Object.defineProperty(window, 'event', {
 </script></body></html>`;
 const server = createServer((request, response) => {
   response.writeHead(200, { "Content-Type": "text/html" });
-  response.end(fixture);
+  response.end(request.url.startsWith("/savings/") ? marianosFixture : fixture);
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${server.address().port}/loyalty/coupons-deals`;
@@ -138,6 +142,20 @@ try {
   await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('does not support the coupon adapter')"));
   assert.deepEqual(await evaluate("accepted"), []);
   console.log("PASS: An unsupported window.event descriptor stops with an explanation.");
+
+  const marianos = new URL("/savings/cl/coupons/", url).href;
+  await send("browsingContext.navigate", { context, url: marianos, wait: "complete" });
+  await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Finished the available')"));
+  assert.deepEqual(await evaluate("accepted"), [10, 12]);
+  assert.deepEqual(await evaluate("unexpected"), []);
+  assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Unconfirmed: 0/);
+  console.log("PASS: Firefox clips Mariano’s coupons across scroll-loaded batches.");
+
+  await send("browsingContext.navigate", { context, url: marianos + "?guest", wait: "complete" });
+  await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Sign in to Mariano')"));
+  assert.deepEqual(await evaluate("accepted"), []);
+  assert.deepEqual(await evaluate("unexpected"), []);
+  console.log("PASS: Firefox leaves Mariano’s sign-in controls alone.");
 } finally {
   clearTimeout(timeout);
   socket?.close();

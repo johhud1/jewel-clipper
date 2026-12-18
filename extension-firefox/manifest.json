@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Jewel Coupon Clipper for Firefox",
-  "version": "1.0.2",
-  "description": "Clip Jewel-Osco coupons using a scoped adapter for its current coupon handler.",
+  "name": "Jewel & Mariano’s Coupon Clipper for Firefox",
+  "version": "1.1.0",
+  "description": "Clip available Jewel-Osco and Mariano’s digital coupons in your signed-in tab.",
   "permissions": ["activeTab", "scripting"],
-  "background": { "scripts": ["background.js"] },
-  "action": { "default_title": "Start/stop Jewel coupon clipper" },
+  "background": { "scripts": ["sites.js", "background.js"] },
+  "action": { "default_title": "Start/stop coupon clipper" },
   "browser_specific_settings": {
     "gecko": {
       "id": "jewel-coupon-clipper@local.invalid",

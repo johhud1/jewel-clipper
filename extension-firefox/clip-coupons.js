@@ -8,9 +8,22 @@
   const IDLE_DELAY = 1500;
   const driver = globalThis.__jewelCouponDriver;
 
-  if (!/^(www\.)?jewelosco\.com$/i.test(location.hostname) ||
-      !/^\/loyalty\/coupons-deals(?:\.html)?\/?$/.test(location.pathname)) {
-    alert("Open https://www.jewelosco.com/loyalty/coupons-deals and sign in first.");
+  const normalize = text => (text || "").replace(/\s+/g, " ").trim();
+  const visible = element => element.isConnected && element.getClientRects().length > 0 &&
+    !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+    getComputedStyle(element).visibility === "visible";
+  const enabled = element => !element.matches(':disabled, [aria-disabled="true"]');
+  const label = element => {
+    const copy = element.cloneNode(true);
+    // Icon titles and accessibility descriptions are not the visible action label.
+    copy.querySelectorAll('svg, [hidden], [aria-hidden="true"], .sr-only, .visually-hidden').forEach(node => node.remove());
+    return normalize(copy.textContent || element.value).replace(/^[+\uFF0B\u2702\uFE0F\s]+/u, "");
+  };
+
+  const clipper = createCouponClipper({ label, normalize, visible, enabled });
+  const onCouponPage = () => couponSite(location.href) === clipper.id;
+  if (!onCouponPage()) {
+    alert("Open a supported digital coupons page and sign in first.");
     return;
   }
   if (window[SLOT]) {
@@ -39,33 +52,13 @@
   const attempted = new Set();
   const clickHistory = [];
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const normalize = text => (text || "").replace(/\s+/g, " ").trim();
-  const visible = element => element.isConnected && element.getClientRects().length > 0 &&
-    !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
-    getComputedStyle(element).visibility === "visible";
-  const enabled = element => !element.matches(':disabled, [aria-disabled="true"]');
-  // Responsive layouts can contain several grids, including a hidden first grid.
-  const controls = () => [...document.querySelectorAll('button, [role="button"], input[type="button"], a, [id^="couponAddBtn"]')]
+  const { selector, key, isClip } = clipper;
+  const controls = (query = selector) => [...document.querySelectorAll(query)]
     .filter(element => !panel.contains(element));
-  const label = element => {
-    const copy = element.cloneNode(true);
-    // Icon titles and accessibility descriptions are not the visible action label.
-    copy.querySelectorAll('svg, [hidden], [aria-hidden="true"], .sr-only, .visually-hidden').forEach(node => node.remove());
-    return normalize(copy.textContent || element.value).replace(/^[+\uFF0B\u2702\uFE0F\s]+/u, "");
-  };
-  const isClip = element => {
-    const text = label(element);
-    const action = /^(?:(?:save )?\$?\d[\d.,]*(?:%| off)?\s+)?clip(?: (?:coupon|deal|offer))?(?:$| for\b)/i;
-    // Stale accessibility labels must not override a completed or different action.
-    if (/\b(?:clipped|unclip|unclipped|activate|remove|shop|add to|clip all)\b/i.test(text)) return false;
-    return action.test(text) ||
-      ((!text || /^[\W\d]+$/u.test(text)) && action.test(normalize(element.getAttribute("aria-label"))));
-  };
-  const key = element => element.id || element.getAttribute("aria-describedby") || element;
-  const candidates = () => controls().filter(element => visible(element) && enabled(element) && isClip(element));
+  const available = element => visible(element) && enabled(element) && isClip(element);
   const modal = () => [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show')].some(visible);
   const report = message => {
-    status.textContent = `Jewel coupon clipper: ${message} Clicked: ${clicked}. Unconfirmed: ${unconfirmed}.`;
+    status.textContent = `${clipper.name} coupon clipper: ${message} Clicked: ${clicked}. Unconfirmed: ${unconfirmed}.`;
   };
   const diagnostics = document.createElement("button");
   diagnostics.type = "button";
@@ -73,7 +66,8 @@
   diagnostics.style.cssText = stop.style.cssText + ";margin-left:8px";
   diagnostics.onclick = () => {
     panel.querySelector("textarea")?.remove();
-    const all = controls();
+    const all = controls(`${selector}, button, [role="button"], input[type="button"], a`);
+    const actions = controls();
     const related = all.filter(element => /clip|coupon/i.test(
       [element.id, element.className, label(element), element.getAttribute("aria-label")].join(" ")));
     const visibilityDetails = element => {
@@ -97,19 +91,21 @@
     output.setAttribute("aria-label", "Coupon button diagnostics; copy this text to share");
     output.style.cssText = "display:block;width:100%;height:180px;margin-top:10px;font:12px monospace";
     output.value = JSON.stringify({
-      version: 6,
+      version: 7,
+      site: clipper.id,
       clickMode: driver.mode || "browser",
       clicks: clickHistory,
       controls: all.length,
-      grids: document.querySelectorAll(".coupon-grid-container").length,
-      matchingLabels: all.filter(isClip).length,
-      available: candidates().length,
+      ...clipper.diagnostics?.(),
+      matchingLabels: actions.filter(isClip).length,
+      available: actions.filter(available).length,
       frames: document.querySelectorAll("iframe").length,
       buttons: (related.length ? related : all.filter(visible)).slice(0, 40).map(element => ({
         tag: element.tagName, id: element.id, classes: String(element.className).slice(0, 160),
         text: normalize(element.innerText || element.textContent).slice(0, 160),
         label: label(element).slice(0, 160), ariaLabel: element.getAttribute("aria-label"),
-        visible: visible(element), enabled: enabled(element), matches: isClip(element),
+        testId: element.dataset.testid, visible: visible(element), enabled: enabled(element),
+        matches: element.matches(selector) && isClip(element),
         visibilityDetails: visibilityDetails(element),
       })),
     }, null, 2);
@@ -127,28 +123,47 @@
     return false;
   };
 
+  const click = (button, stillAvailable) =>
+    driver.click(button, () => onCouponPage() && stillAvailable());
+
+  // A site can click a pagination control or scroll to trigger lazy loading.
+  const scroll = async target => {
+    const before = controls().length;
+    if (target) target.scrollIntoView({ block: "center", behavior: "instant" });
+    else window.scrollTo(0, document.documentElement.scrollHeight);
+    await sleep(IDLE_DELAY);
+    return { loaded: controls().length > before };
+  };
+  const pagination = { controls, click, report, waitFor, scroll };
+
   (async () => {
     let idle = 0;
     let failures = 0;
     report("Starting…");
     try {
       while (!state.stop) {
+        if (!onCouponPage()) {
+          report("Stopped because you left the coupons page.");
+          return;
+        }
         if (modal()) {
           report("Paused. Resolve the open dialog, then click the extension icon again.");
           return;
         }
-        const button = candidates().find(element => !attempted.has(key(element)));
+        const actions = controls();
+        const button = actions.find(element => !attempted.has(key(element)) && available(element));
         if (button) {
           idle = 0;
           const couponKey = key(button);
           attempted.add(couponKey);
           const started = Date.now();
-          await driver.click(button);
+          await click(button, () =>
+            button.matches(selector) && key(button) === couponKey && available(button));
           clicked++;
           const attempt = { couponKey: typeof couponKey === "string" ? couponKey : null, status: "waiting" };
           clickHistory.push(attempt);
           report("Clipping…");
-          // Jewel can reuse the same button node for the NEXT coupon after sorting.
+          // A site can reuse the same button node for the next coupon after sorting.
           // Re-query the original coupon's identity, including replacement nodes.
           // A disabled button still labelled Clip is pending, not confirmation.
           const changed = await waitFor(() => !controls().some(element =>
@@ -171,39 +186,23 @@
           continue;
         }
 
-        const more = controls().find(element => visible(element) && enabled(element) &&
-          (normalize(element.getAttribute("aria-label")).toLowerCase() === "load more coupons and deals" ||
-           (element.matches(".coupon-grid-container .load-more") && /^load more$/i.test(label(element)))));
-        if (more) {
-          const oldButtons = new Set(controls().filter(isClip).map(key));
-          const oldCount = document.querySelectorAll(".coupon-grid-offer").length;
-          report("Loading more coupons…");
-          await driver.click(more);
-          const loaded = await waitFor(() =>
-            document.querySelectorAll(".coupon-grid-offer").length > oldCount ||
-            controls().some(element => isClip(element) && !oldButtons.has(key(element))));
-          if (state.stop) break;
-          if (modal()) continue;
-          if (!loaded) {
-            report("Paused: loading did not reveal more coupons. Check the page, then rerun.");
-            return;
-          }
-          idle = 0;
-          continue;
-        }
-
-        // Allow late rendering and scroll-triggered loading before deciding to finish.
-        if (++idle >= 4) {
+        if (idle >= 3) {
           report(clicked ? "Finished the available clip buttons in this view. Refresh to verify saved coupons." :
             "No available clip buttons found. If coupons are visible, use Show diagnostics and share the text.");
           return;
         }
-        window.scrollTo(0, document.documentElement.scrollHeight);
-        await sleep(IDLE_DELAY);
+        const { loaded, message } = await clipper.loadMore(actions, pagination);
+        if (state.stop) break;
+        if (modal()) continue;
+        if (message) {
+          report(message);
+          return;
+        }
+        idle = loaded ? 0 : idle + 1;
       }
       report("Stopped. Click the extension icon again to continue.");
     } catch (error) {
-      console.error("Jewel coupon clipper:", error);
+      console.error("Coupon clipper:", error);
       report(`Stopped: ${error.message || "check the page and rerun"}`);
     } finally {
       delete window[SLOT];

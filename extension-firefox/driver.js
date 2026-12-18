@@ -1,7 +1,7 @@
-// Only the selected DOM element is marked; no extension APIs are exposed to the page.
+// Only Jewel needs the MAIN-world adapter. Other sites use ordinary DOM clicks.
 globalThis.__jewelCouponDriver = {
-  mode: "firefox-site-adapter",
-  async click(button) {
+  mode: couponSite(location.href) === "jewel" ? "firefox-site-adapter" : "firefox-click",
+  async click(button, stillAvailable) {
     button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     // Let scroll/layout settle for one frame; the timer also handles a hidden tab.
     await new Promise(resolve => {
@@ -14,6 +14,16 @@ globalThis.__jewelCouponDriver = {
       }
     });
     if (globalThis.__jewelCouponClipper?.stop) throw new Error("Stopped by user.");
+    if (stillAvailable && !stillAvailable()) throw new Error("The coupon changed before clicking. Run the extension again.");
+    if (this.mode === "firefox-click") {
+      if (document.hidden) throw new Error("Keep the coupons tab active, then run again.");
+      const rect = button.getBoundingClientRect();
+      if (!button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) {
+        throw new Error("Something covers the coupon button. Close the overlay and run again.");
+      }
+      button.click();
+      return;
+    }
     const token = crypto.randomUUID();
     button.setAttribute("data-jewel-clip-target", token);
     try {

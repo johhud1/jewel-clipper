@@ -8,15 +8,18 @@ import { once } from "node:events";
 const directory = mkdtempSync(join(tmpdir(), "jewel-extension-test-"));
 const extension = join(directory, "extension");
 cpSync(new URL("./extension", import.meta.url), extension, { recursive: true });
+for (const file of ["sites.js", "clippers/jewel.js", "clippers/marianos.js", "clip-coupons.js"]) {
+  assert.equal(readFileSync(join(extension, file), "utf8"), readFileSync(new URL(file, import.meta.url), "utf8"));
+}
 const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
 // Invoke the action handler via CDP instead of a toolbar gesture in this test.
-manifest.host_permissions = ["https://www.jewelosco.com/*"];
+manifest.host_permissions = ["https://www.jewelosco.com/*", "https://www.marianos.com/*"];
 // Chromium's built-in extensions can also start a worker named background.js.
 manifest.background.service_worker = "jewel-test-worker.js";
 cpSync(join(extension, "background.js"), join(extension, manifest.background.service_worker));
 writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
-assert.equal(readFileSync(join(extension, "clip-coupons.js"), "utf8"), readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8"));
 
+const marianosFixture = readFileSync(new URL("./marianos-fixture.html", import.meta.url), "utf8");
 const fixture = `<!doctype html><html><body><main class="coupon-grid-container"></main><script>
 window.accepted = []; window.acceptedTimes = []; window.ignored = 0;
 window.recycle = false;
@@ -115,11 +118,11 @@ try {
       send("Fetch.fulfillRequest", {
         requestId: message.params.requestId, responseCode: 200,
         responseHeaders: [{ name: "Content-Type", value: "text/html" }],
-        body: Buffer.from(fixture).toString("base64"),
+        body: Buffer.from(message.params.request.url.startsWith("https://www.marianos.com/") ? marianosFixture : fixture).toString("base64"),
       }, pageSession).catch(error => interceptionErrors.push(error));
     }
   });
-  await send("Fetch.enable", { patterns: [{ urlPattern: "https://www.jewelosco.com/*" }] }, pageSession);
+  await send("Fetch.enable", { patterns: manifest.host_permissions.map(urlPattern => ({ urlPattern })) }, pageSession);
   await send("Page.navigate", { url: "https://www.jewelosco.com/loyalty/coupons-deals.html" }, pageSession);
   await poll(() => evaluate("window.ignored === 1"));
   assert.deepEqual(await evaluate("accepted"), [], "scripted click must be rejected");
@@ -154,6 +157,17 @@ try {
   assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Stopped/);
   assert.equal(interceptionErrors.length, 0);
   console.log("PASS: Stop interrupts the extension and releases its debugger session.");
+
+  await send("Page.navigate", { url: "https://www.marianos.com/savings/cl/coupons/" }, pageSession);
+  await poll(() => evaluate("document.querySelector('[data-testid=CouponActionButton-10]') !== null"));
+  await evaluate(start, workerSession);
+  await poll(() => evaluate("document.getElementById('jewel-coupon-clipper')?.textContent.includes('Finished the available')"));
+  assert.deepEqual(await evaluate("accepted"), [10, 12]);
+  assert.deepEqual(await evaluate("unexpected"), []);
+  assert.match(await evaluate("document.getElementById('jewel-coupon-clipper').textContent"), /Unconfirmed: 0/);
+  await poll(() => evaluate(detached, workerSession));
+  assert.equal(interceptionErrors.length, 0);
+  console.log("PASS: Chromium clips Mariano’s coupons across scroll-loaded batches and detaches.");
 } finally {
   clearTimeout(timeout);
   socket?.close();

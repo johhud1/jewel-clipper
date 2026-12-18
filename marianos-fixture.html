@@ -1,0 +1,58 @@
+<!doctype html>
+<html><body>
+<main>
+  <button>Clip</button>
+  <button data-testid="ShopAllItems-primary-2">Shop All Items</button>
+  <button data-testid="CouponActionButton-3" aria-label="Clip for coupon: already saved">Clipped</button>
+  <button data-testid="CouponActionButton-4">Unclip</button>
+  <button data-testid="CouponActionButton-5" disabled>Clip</button>
+  <button data-testid="CouponActionButton-6" hidden>Clip</button>
+  <button data-testid="CouponActionButton-7" aria-pressed="true">Clip</button>
+  <button data-testid="CouponActionButton-8">Clip All</button>
+</main>
+<script>
+window.accepted = [];
+window.unexpected = [];
+const main = document.querySelector("main");
+for (const control of main.children) control.onclick = () => unexpected.push(control.textContent);
+function addCoupon(id) {
+  const card = document.createElement("div");
+  card.dataset.testid = "CouponCard-" + id;
+  const button = document.createElement("button");
+  button.className = "CouponActionButton CouponCard-button";
+  button.dataset.testid = "CouponActionButton-" + id;
+  button.textContent = location.search === "?guest" ? "Sign In To Clip" : "Clip";
+  button.setAttribute("aria-label", button.textContent + " for coupon: Save $1");
+  button.onclick = () => {
+    accepted.push(id);
+    button.disabled = true;
+    setTimeout(() => {
+      const replacement = button.cloneNode(true);
+      replacement.disabled = false;
+      replacement.textContent = "Clipped";
+      replacement.onclick = () => unexpected.push("removed coupon");
+      button.replaceWith(replacement);
+    }, 60);
+  };
+  card.append(button);
+  main.append(card);
+}
+addCoupon(10);
+if (!location.search) {
+  // The next batch only appears when the end of the list enters the viewport.
+  const end = document.createElement("button");
+  end.style.marginTop = "150vh";
+  end.dataset.testid = "CouponActionButton-11";
+  end.textContent = "Clipped";
+  main.append(end);
+  const observer = new IntersectionObserver(entries => {
+    if (!entries[0].isIntersecting) return;
+    observer.disconnect();
+    // A previously attempted offer can reappear in a later batch.
+    addCoupon(10);
+    addCoupon(12);
+  });
+  observer.observe(end);
+}
+</script>
+</body></html>

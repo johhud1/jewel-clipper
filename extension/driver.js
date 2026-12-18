@@ -1,6 +1,6 @@
 // Runs in the extension's isolated world, inaccessible to page JavaScript.
 globalThis.__jewelCouponDriver = {
-  async click(button) {
+  async click(button, stillAvailable) {
     button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     // Let scroll/layout settle for one frame; the timer also handles a hidden tab.
     await new Promise(resolve => {
@@ -13,7 +13,8 @@ globalThis.__jewelCouponDriver = {
       }
     });
     if (globalThis.__jewelCouponClipper?.stop) throw new Error("Stopped by user.");
-    if (!button.isConnected || button.matches(':disabled, [aria-disabled="true"]')) {
+    if (!button.isConnected || button.matches(':disabled, [aria-disabled="true"]') ||
+        (stillAvailable && !stillAvailable())) {
       throw new Error("The coupon changed before clicking. Run the extension again.");
     }
     const rect = button.getBoundingClientRect();

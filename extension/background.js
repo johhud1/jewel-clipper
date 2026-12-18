@@ -1,9 +1,10 @@
+importScripts("sites.js");
+
 const running = new Set();
 const starting = new Map();
-const allowed = url => /^https:\/\/(www\.)?jewelosco\.com\/loyalty\/coupons-deals(?:\.html)?\/?(?:[?#]|$)/i.test(url || "");
 
 async function showStatus(tabId, message, error = false) {
-  const heading = `Jewel coupon clipper ${chrome.runtime.getManifest().version}`;
+  const heading = `Coupon clipper ${chrome.runtime.getManifest().version}`;
   console[error ? "error" : "info"](`[${heading}] tab ${tabId}: ${message}`);
   await chrome.scripting.executeScript({ target: { tabId }, func: (heading, message, error) => {
     console[error ? "error" : "info"](`[${heading}] ${message}`);
@@ -34,7 +35,7 @@ async function showError(tabId, message) {
     await showStatus(tabId, message, true);
   } catch (injectionError) {
     // Injection can be denied too. An extension-owned page remains readable.
-    console.error("[Jewel coupon clipper] Cannot display error in the tab:", injectionError);
+    console.error("[Coupon clipper] Cannot display error in the tab:", injectionError);
     await chrome.tabs.create({ url: chrome.runtime.getURL("startup-error.html") + "#" + encodeURIComponent(
       `${message}\n\nChrome could not display this message in the page: ${injectionError.message}`
     ) });
@@ -50,7 +51,7 @@ async function detach(tabId) {
 
 async function start(tab) {
   if (!Number.isInteger(tab?.id)) {
-    console.error("[Jewel coupon clipper] The toolbar click did not identify a tab.");
+    console.error("[Coupon clipper] The toolbar click did not identify a tab.");
     return;
   }
   if (starting.has(tab.id)) {
@@ -60,12 +61,13 @@ async function start(tab) {
   const startup = { cancelled: false };
   starting.set(tab.id, startup);
   let stage = "checking the page";
-  console.info(`[Jewel coupon clipper] Toolbar invoked for tab ${tab.id}.`);
+  console.info(`[Coupon clipper] Toolbar invoked for tab ${tab.id}.`);
   try {
     // Use the current tab URL, not a possibly stale event snapshot.
     tab = await chrome.tabs.get(tab.id);
-    if (!allowed(tab.url)) {
-      throw new Error("Open https://www.jewelosco.com/loyalty/coupons-deals, sign in, and click the extension again.");
+    const site = couponSite(tab.url);
+    if (!site) {
+      throw new Error("Open the Jewel-Osco or Mariano’s digital coupons page, sign in, and click the extension again.");
     }
     const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
       const state = globalThis.__jewelCouponClipper;
@@ -74,12 +76,12 @@ async function start(tab) {
       return document.getElementById("jewel-coupon-clipper") ? "stopping" : "missing-panel";
     } });
     if (probe?.result === "stopping") {
-      console.info(`[Jewel coupon clipper] Stop requested for tab ${tab.id}.`);
+      console.info(`[Coupon clipper] Stop requested for tab ${tab.id}.`);
       if (!running.has(tab.id)) await detach(tab.id);
       return;
     }
     if (probe?.result === "missing-panel") {
-      throw new Error("The previous run lost its progress panel. Refresh the Jewel tab and click the extension again.");
+      throw new Error("The previous run lost its progress panel. Refresh the coupons tab and click the extension again.");
     }
     if (probe?.result !== "idle") throw new Error("Chrome did not respond to the page startup check. Refresh the tab and retry.");
     await detach(tab.id);
@@ -94,16 +96,16 @@ async function start(tab) {
     }
     running.add(tab.id);
     stage = "loading the clipping script";
-    await chrome.action.setTitle({ tabId: tab.id, title: "Start/stop Jewel coupon clipper" });
+    await chrome.action.setTitle({ tabId: tab.id, title: chrome.runtime.getManifest().action.default_title });
     await chrome.action.setBadgeText({ tabId: tab.id, text: "ON" });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["driver.js", "clip-coupons.js"] });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: couponScripts(site) });
     const [check] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: cancelled => {
       if (cancelled && globalThis.__jewelCouponClipper) globalThis.__jewelCouponClipper.stop = true;
       const panel = document.getElementById("jewel-coupon-clipper");
       return Boolean(panel && !panel.dataset.jewelStartup);
     }, args: [startup.cancelled] });
-    if (!check?.result) throw new Error("The clipping script did not create its progress panel. Reload the extension in chrome://extensions, refresh the Jewel tab, and retry.");
-    console.info(`[Jewel coupon clipper] Progress panel started in tab ${tab.id}.`);
+    if (!check?.result) throw new Error("The clipping script did not create its progress panel. Reload the extension in chrome://extensions, refresh the coupons tab, and retry.");
+    console.info(`[Coupon clipper] Progress panel started in tab ${tab.id}.`);
   } catch (error) {
     await detach(tab.id);
     await showError(tab.id, `Could not start while ${stage}: ${error.message || String(error)}`);
@@ -112,12 +114,12 @@ async function start(tab) {
   }
 }
 chrome.action.onClicked.addListener(tab => {
-  start(tab).catch(error => console.error("[Jewel coupon clipper] Startup error reporting failed:", error));
+  start(tab).catch(error => console.error("[Coupon clipper] Startup error reporting failed:", error));
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const tabId = sender.tab?.id;
-  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !running.has(tabId) || !allowed(sender.url)) return;
+  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !running.has(tabId) || !couponSite(sender.url)) return;
   (async () => {
     if (message.type === "jewel-finished") {
       await detach(tabId);
@@ -127,7 +129,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       throw new Error("Invalid click request.");
     }
     const tab = await chrome.tabs.get(tabId);
-    if (!allowed(tab.url) || !tab.active) throw new Error("Keep the Jewel coupons tab active, then run again.");
+    if (!couponSite(tab.url) || !tab.active) throw new Error("Keep the coupons tab active, then run again.");
     const target = { tabId };
     const position = { x: message.x, y: message.y };
     await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseMoved", ...position });

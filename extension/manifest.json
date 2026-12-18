@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Jewel Coupon Clipper",
-  "version": "1.0.3",
-  "description": "Clip available Jewel-Osco coupons using browser-level clicks in your signed-in tab.",
+  "name": "Jewel & Mariano’s Coupon Clipper",
+  "version": "1.1.0",
+  "description": "Clip available Jewel-Osco and Mariano’s digital coupons in your signed-in tab.",
   "permissions": ["activeTab", "scripting", "debugger"],
   "background": { "service_worker": "background.js" },
-  "action": { "default_title": "Start/stop Jewel coupon clipper" }
+  "action": { "default_title": "Start/stop coupon clipper" }
 }

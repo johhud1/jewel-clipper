@@ -1,7 +1,9 @@
-import { copyFileSync } from "node:fs";
+import { copyFileSync, cpSync } from "node:fs";
 
-const source = new URL("./clip-coupons.js", import.meta.url);
 for (const folder of ["extension", "extension-firefox"]) {
-  copyFileSync(source, new URL(`./${folder}/clip-coupons.js`, import.meta.url));
+  cpSync(new URL("./clippers/", import.meta.url), new URL(`./${folder}/clippers/`, import.meta.url), { recursive: true });
+  for (const file of ["sites.js", "clip-coupons.js"]) {
+    copyFileSync(new URL(file, import.meta.url), new URL(`./${folder}/${file}`, import.meta.url));
+  }
 }
-console.log("Updated both extensions' clipping scripts.");
+console.log("Updated both extensions' shared scripts.");

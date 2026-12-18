@@ -3,11 +3,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("./clip-coupons.js", import.meta.url), "utf8");
+const sites = readFileSync(new URL("./sites.js", import.meta.url), "utf8");
+const { couponSite, couponScripts } = runInNewContext(sites + "\n({ couponSite, couponScripts })");
+assert.equal(couponSite("https://www.jewelosco.com/loyalty/coupons-deals.html"), "jewel");
+assert.equal(couponSite("https://www.marianos.com/savings/cl/coupons/"), "marianos");
+assert.equal(couponSite("https://marianos.com/savings/cl/coupons?sort=new#all"), "marianos");
+for (const url of [
+  "http://www.marianos.com/savings/cl/coupons/",
+  "https://www.marianos.com.example.org/savings/cl/coupons/",
+  "https://www.marianos.com/savings/cl/coupons/details",
+  "https://www.marianos.com/loyalty/coupons-deals",
+  "https://www.jewelosco.com/savings/cl/coupons/",
+]) assert.equal(couponSite(url), null, url);
+
+for (const id of ["jewel", "marianos"]) {
+  const files = couponScripts(id).filter(file => file.startsWith("clippers/"));
+  assert.deepEqual([...files], [`clippers/${id}.js`]);
+}
+
+const source = couponScripts("jewel")
+  .filter(file => file !== "driver.js")
+  .map(file => readFileSync(new URL(file, import.meta.url), "utf8"))
+  .join("\n");
 const testSource = source
-  .replace("location.hostname", '"www.jewelosco.com"')
-  .replace("location.pathname", '"/loyalty/coupons-deals"')
+  .replaceAll("location.href", '"https://www.jewelosco.com/loyalty/coupons-deals"')
   .replace("WAIT_LIMIT = 12000", "WAIT_LIMIT = 100")
   .replace("POLL_DELAY = 50", "POLL_DELAY = 5")
   .replace("IDLE_DELAY = 1500", "IDLE_DELAY = 10");
